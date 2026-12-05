@@ -1,11 +1,7 @@
-// Shared Supabase REST helper (zero external npm dependencies; uses native Node 18+ fetch)
-
 function getConfig() {
   const url = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-  if (!url || !key) {
-    return null;
-  }
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!url || !key) return null;
   return { url, key };
 }
 
@@ -17,15 +13,13 @@ async function sbFetch(path, options) {
     throw err;
   }
   const opts = options || {};
-  const keyTrimmed = cfg.key.trim();
   const baseHeaders = {
-    'apikey': keyTrimmed,
+    'apikey': cfg.key,
     'Content-Type': 'application/json',
-    'User-Agent': 'BizGrowthLabs-Tracker/1.0'
+    'User-Agent': 'BizGrowthLabs-Tracker/2.0'
   };
-  // Only legacy JWT service_role keys (eyJ...) should be sent as Bearer tokens; new sb_secret_ keys use apikey only
-  if (!keyTrimmed.startsWith('sb_secret_') && !keyTrimmed.startsWith('sb_publishable_')) {
-    baseHeaders['Authorization'] = 'Bearer ' + keyTrimmed;
+  if (!cfg.key.startsWith('sb_secret_') && !cfg.key.startsWith('sb_publishable_')) {
+    baseHeaders['Authorization'] = 'Bearer ' + cfg.key;
   }
   const headers = Object.assign(baseHeaders, opts.headers || {});
 
@@ -37,11 +31,7 @@ async function sbFetch(path, options) {
 
   const text = await res.text();
   let data = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch (e) {
-    data = text;
-  }
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
 
   if (!res.ok) {
     const msg = (data && (data.message || data.error_description || data.hint)) || ('Supabase error ' + res.status);
@@ -55,10 +45,6 @@ async function sbFetch(path, options) {
 
 function formatClientForFrontend(row, reels, snapshotsByReelId) {
   const token = row.ig_access_token || '';
-  const tokenPreview = token
-    ? (token.length > 10 ? token.slice(0, 6) + '...' + token.slice(-4) : 'Configured')
-    : '';
-
   return {
     id: row.id,
     name: row.name,
@@ -67,15 +53,15 @@ function formatClientForFrontend(row, reels, snapshotsByReelId) {
     industry: row.industry || '',
     status: row.status || 'active',
     monthlyTargetViews: Number(row.monthly_target_views) || 0,
+    followersCount: Number(row.followers_count) || 0,
+    previousFollowers: Number(row.previous_followers) || 0,
     campaignStart: row.campaign_start || '',
     campaignEnd: row.campaign_end || '',
     createdAt: row.created_at,
     instagramApi: {
       status: row.ig_api_status || 'disconnected',
       accountId: row.ig_account_id || '',
-      tokenPreview,
       hasToken: Boolean(token),
-      refreshIntervalHours: Number(row.ig_refresh_interval_hours) || 24,
       lastSyncAt: row.ig_last_sync_at || null,
       lastError: row.ig_last_error || ''
     },
@@ -89,8 +75,11 @@ function formatClientForFrontend(row, reels, snapshotsByReelId) {
       addedAt: r.added_at,
       lastUpdatedAt: r.last_updated_at,
       dataSource: r.data_source || 'manual',
+      category: r.category || '',
       currentViews: Number(r.current_views) || 0,
       previousViews: Number(r.previous_views) || 0,
+      likesCount: Number(r.likes_count) || 0,
+      commentsCount: Number(r.comments_count) || 0,
       snapshots: (snapshotsByReelId[r.id] || []).map(s => ({
         date: s.snapshot_date,
         views: Number(s.views) || 0,
@@ -109,10 +98,4 @@ function todayISO() {
   return new Date().toISOString().slice(0, 10);
 }
 
-module.exports = {
-  getConfig,
-  sbFetch,
-  formatClientForFrontend,
-  extractShortcode,
-  todayISO
-};
+module.exports = { getConfig, sbFetch, formatClientForFrontend, extractShortcode, todayISO };

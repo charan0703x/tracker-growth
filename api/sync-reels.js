@@ -1,4 +1,3 @@
-// Automatic Public Reel Sync via Apify (zero client login!) + daily Vercel Cron
 const { sbFetch, extractShortcode, todayISO } = require('./_supabase');
 const { hasApifyToken, fetchPublicReelsViaApify } = require('./_apify');
 
@@ -6,22 +5,14 @@ async function syncClientsWithApify(clients) {
   if (!hasApifyToken()) {
     return { ok: false, error: 'APIFY_API_TOKEN is not set in Vercel Environment Variables.' };
   }
-
   const allReels = [];
-  const clientById = {};
   for (const c of clients) {
-    clientById[c.id] = c;
     const reels = await sbFetch('reels?client_id=eq.' + encodeURIComponent(c.id) + '&select=*');
     for (const r of reels) allReels.push(r);
   }
+  if (!allReels.length) return { ok: true, updatedReels: 0, message: 'No reels to sync yet.' };
 
-  if (!allReels.length) {
-    return { ok: true, updatedReels: 0, message: 'No reels to sync yet.' };
-  }
-
-  const urls = allReels.map(r => r.url);
-  const { items } = await fetchPublicReelsViaApify(urls);
-
+  const { items } = await fetchPublicReelsViaApify(allReels.map(r => r.url));
   const byCode = {};
   for (const item of items) {
     const code = (item.shortcode || extractShortcode(item.url) || '').toLowerCase();
@@ -37,7 +28,7 @@ async function syncClientsWithApify(clients) {
     const match = byCode[(reel.shortcode || '').toLowerCase()];
     if (!match) continue;
 
-    const newViews = match.views > 0 ? match.views : Number(reel.current_views) || 0;
+    const newViews = match.views > 0 ? match.views : (Number(reel.current_views) || 0);
     const prevViews = newViews !== Number(reel.current_views) ? Number(reel.current_views) : Number(reel.previous_views);
 
     await sbFetch('reels?id=eq.' + encodeURIComponent(reel.id), {
@@ -48,6 +39,8 @@ async function syncClientsWithApify(clients) {
         published_at: match.publishedAt || reel.published_at,
         previous_views: prevViews,
         current_views: newViews,
+        likes_count: match.likes || Number(reel.likes_count) || 0,
+        comments_count: match.comments || Number(reel.comments_count) || 0,
         data_source: 'api',
         last_updated_at: nowIso
       }
@@ -56,12 +49,7 @@ async function syncClientsWithApify(clients) {
     await sbFetch('reel_snapshots?on_conflict=reel_id,snapshot_date', {
       method: 'POST',
       headers: { 'Prefer': 'resolution=merge-duplicates' },
-      body: {
-        reel_id: reel.id,
-        snapshot_date: today,
-        views: newViews,
-        source: 'api'
-      }
+      body: { reel_id: reel.id, snapshot_date: today, views: newViews, source: 'api' }
     });
 
     touchedClients.add(reel.client_id);
@@ -71,11 +59,7 @@ async function syncClientsWithApify(clients) {
   for (const cid of touchedClients) {
     await sbFetch('clients?id=eq.' + encodeURIComponent(cid), {
       method: 'PATCH',
-      body: {
-        ig_api_status: 'connected',
-        ig_last_sync_at: nowIso,
-        ig_last_error: ''
-      }
+      body: { ig_api_status: 'connected', ig_last_sync_at: nowIso, ig_last_error: '' }
     });
   }
 
@@ -99,15 +83,10 @@ module.exports = async function handler(req, res) {
 
     const clients = await sbFetch(query);
     const result = await syncClientsWithApify(clients);
-
-    if (!result.ok) {
-      return res.status(503).json(result);
-    }
+    if (!result.ok) return res.status(503).json(result);
     return res.status(200).json(result);
   } catch (err) {
-    if (err.code === 'SUPABASE_NOT_CONFIGURED') {
-      return res.status(503).json({ error: 'Supabase environment variables are not configured in Vercel.' });
-    }
+    if (err.code === 'SUPABASE_NOT_CONFIGURED') return res.status(503).json({ error: 'Supabase not configured.' });
     return res.status(500).json({ error: err.message || 'Sync failed' });
   }
 };

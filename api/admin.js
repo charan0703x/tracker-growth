@@ -3,14 +3,11 @@ const { hasApifyToken, fetchPublicReelsViaApify } = require('./_apify');
 
 function checkAuth(req) {
   const expected = process.env.ADMIN_PASSCODE || '07052006';
-  const provided = req.headers['x-admin-passcode'] || '';
-  return provided === expected;
+  return (req.headers['x-admin-passcode'] || '') === expected;
 }
 
 module.exports = async function handler(req, res) {
-  if (!checkAuth(req)) {
-    return res.status(401).json({ error: 'Invalid admin passcode' });
-  }
+  if (!checkAuth(req)) return res.status(401).json({ error: 'Invalid admin passcode' });
 
   try {
     if (req.method === 'GET') {
@@ -19,18 +16,14 @@ module.exports = async function handler(req, res) {
       const snapshots = await sbFetch('reel_snapshots?select=*&order=snapshot_date.asc');
 
       const snapMap = {};
-      for (const s of snapshots) {
-        if (!snapMap[s.reel_id]) snapMap[s.reel_id] = [];
-        snapMap[s.reel_id].push(s);
-      }
+      for (const s of snapshots) { (snapMap[s.reel_id] = snapMap[s.reel_id] || []).push(s); }
       const reelMap = {};
-      for (const r of reels) {
-        if (!reelMap[r.client_id]) reelMap[r.client_id] = [];
-        reelMap[r.client_id].push(r);
-      }
+      for (const r of reels) { (reelMap[r.client_id] = reelMap[r.client_id] || []).push(r); }
 
-      const formatted = clients.map(c => formatClientForFrontend(c, reelMap[c.id] || [], snapMap));
-      return res.status(200).json({ mode: 'cloud', clients: formatted });
+      return res.status(200).json({
+        mode: 'cloud',
+        clients: clients.map(c => formatClientForFrontend(c, reelMap[c.id] || [], snapMap))
+      });
     }
 
     if (req.method === 'POST') {
@@ -38,6 +31,7 @@ module.exports = async function handler(req, res) {
       const action = body.action;
 
       if (action === 'create_client') {
+        const followers = Math.max(0, Math.round(Number(body.followersCount) || 0));
         const created = await sbFetch('clients', {
           method: 'POST',
           headers: { 'Prefer': 'return=representation' },
@@ -48,6 +42,8 @@ module.exports = async function handler(req, res) {
             industry: body.industry || '',
             status: body.status || 'active',
             monthly_target_views: Math.max(0, Number(body.monthlyTargetViews) || 0),
+            followers_count: followers,
+            previous_followers: followers,
             campaign_start: body.campaignStart || null,
             campaign_end: body.campaignEnd || null
           }
@@ -56,6 +52,11 @@ module.exports = async function handler(req, res) {
       }
 
       if (action === 'update_client') {
+        const existing = await sbFetch('clients?id=eq.' + encodeURIComponent(body.id) + '&select=followers_count,previous_followers');
+        const curFol = existing && existing[0] ? Number(existing[0].followers_count) || 0 : 0;
+        const prevFol = existing && existing[0] ? Number(existing[0].previous_followers) || 0 : 0;
+        const newFol = Math.max(0, Math.round(Number(body.followersCount) || 0));
+
         await sbFetch('clients?id=eq.' + encodeURIComponent(body.id), {
           method: 'PATCH',
           body: {
@@ -65,17 +66,11 @@ module.exports = async function handler(req, res) {
             industry: body.industry || '',
             status: body.status || 'active',
             monthly_target_views: Math.max(0, Number(body.monthlyTargetViews) || 0),
+            followers_count: newFol,
+            previous_followers: newFol !== curFol ? curFol : prevFol,
             campaign_start: body.campaignStart || null,
             campaign_end: body.campaignEnd || null
           }
-        });
-        return res.status(200).json({ ok: true });
-      }
-
-      if (action === 'toggle_status') {
-        await sbFetch('clients?id=eq.' + encodeURIComponent(body.id), {
-          method: 'PATCH',
-          body: { status: body.status }
         });
         return res.status(200).json({ ok: true });
       }
@@ -85,61 +80,32 @@ module.exports = async function handler(req, res) {
         return res.status(200).json({ ok: true });
       }
 
-      if (action === 'save_ig_api') {
-        const patch = {
-          ig_account_id: (body.accountId || '').trim(),
-          ig_refresh_interval_hours: Number(body.refreshIntervalHours) || 24,
-          ig_api_status: 'connected',
-          ig_last_error: ''
-        };
-        if (body.accessToken && body.accessToken.trim()) {
-          patch.ig_access_token = body.accessToken.trim();
-        }
-        await sbFetch('clients?id=eq.' + encodeURIComponent(body.clientId), {
-          method: 'PATCH',
-          body: patch
-        });
-        return res.status(200).json({ ok: true });
-      }
-
-      if (action === 'disconnect_ig_api') {
-        await sbFetch('clients?id=eq.' + encodeURIComponent(body.clientId), {
-          method: 'PATCH',
-          body: {
-            ig_account_id: '',
-            ig_access_token: '',
-            ig_api_status: 'disconnected',
-            ig_last_error: ''
-          }
-        });
-        return res.status(200).json({ ok: true });
-      }
-
       if (action === 'add_reel') {
         const code = extractShortcode(body.url);
         if (!code) return res.status(400).json({ error: 'Invalid Instagram Reel URL' });
         const today = todayISO();
         let views = Math.max(0, Math.round(Number(body.currentViews) || 0));
+        let likes = Math.max(0, Math.round(Number(body.likesCount) || 0));
+        let comments = Math.max(0, Math.round(Number(body.commentsCount) || 0));
         let caption = (body.caption || '').trim();
         let thumbnail = (body.thumbnail || '').trim();
         let publishedAt = body.publishedAt || today;
         let dataSource = 'manual';
 
-        // Auto-fetch public Reel stats via Apify if APIFY_API_TOKEN is configured
         if (hasApifyToken()) {
           try {
             const { items } = await fetchPublicReelsViaApify([body.url]);
             const match = items && items[0];
             if (match) {
               if (match.views > 0) views = match.views;
+              if (match.likes > 0) likes = match.likes;
+              if (match.comments > 0) comments = match.comments;
               if (match.caption && !caption) caption = match.caption;
               if (match.thumbnail && !thumbnail) thumbnail = match.thumbnail;
               if (match.publishedAt) publishedAt = match.publishedAt;
               dataSource = 'api';
             }
-          } catch (e) {
-            // Fallback gracefully to manual entry if Apify fails
-          }
+          } catch (e) {}
         }
 
         const created = await sbFetch('reels', {
@@ -152,9 +118,12 @@ module.exports = async function handler(req, res) {
             caption: caption || ('Instagram Reel ' + code),
             thumbnail_url: thumbnail,
             published_at: publishedAt,
+            category: (body.category || '').trim(),
             data_source: dataSource,
             current_views: views,
-            previous_views: views
+            previous_views: views,
+            likes_count: likes,
+            comments_count: comments
           }
         });
         const reel = created[0];
@@ -180,15 +149,17 @@ module.exports = async function handler(req, res) {
         const snapDate = body.date || todayISO();
         const prevViews = newViews !== Number(r.current_views) ? Number(r.current_views) : Number(r.previous_views);
 
-        await sbFetch('reels?id=eq.' + encodeURIComponent(body.reelId), {
-          method: 'PATCH',
-          body: {
-            previous_views: prevViews,
-            current_views: newViews,
-            data_source: 'manual',
-            last_updated_at: new Date().toISOString()
-          }
-        });
+        const patch = {
+          previous_views: prevViews,
+          current_views: newViews,
+          data_source: 'manual',
+          last_updated_at: new Date().toISOString()
+        };
+        if (typeof body.category === 'string') patch.category = body.category.trim();
+        if (body.likesCount !== undefined) patch.likes_count = Math.max(0, Math.round(Number(body.likesCount) || 0));
+        if (body.commentsCount !== undefined) patch.comments_count = Math.max(0, Math.round(Number(body.commentsCount) || 0));
+
+        await sbFetch('reels?id=eq.' + encodeURIComponent(body.reelId), { method: 'PATCH', body: patch });
         await sbFetch('reel_snapshots?on_conflict=reel_id,snapshot_date', {
           method: 'POST',
           headers: { 'Prefer': 'resolution=merge-duplicates' },
@@ -204,12 +175,9 @@ module.exports = async function handler(req, res) {
 
       return res.status(400).json({ error: 'Unknown action' });
     }
-
     return res.status(405).json({ error: 'Method not allowed' });
   } catch (err) {
-    if (err.code === 'SUPABASE_NOT_CONFIGURED') {
-      return res.status(503).json({ error: 'SUPABASE_NOT_CONFIGURED' });
-    }
+    if (err.code === 'SUPABASE_NOT_CONFIGURED') return res.status(503).json({ error: 'SUPABASE_NOT_CONFIGURED' });
     return res.status(500).json({ error: err.message || 'Server error' });
   }
 };
