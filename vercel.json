@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/client/:slug", "destination": "/index.html" },
+    { "source": "/admin", "destination": "/index.html" }
+  ]
+}
