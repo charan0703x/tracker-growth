@@ -148,7 +148,7 @@
           body: JSON.stringify(payload)
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'Action failed');
+        if (!res.ok) throw new Error(data.error || ('Server returned HTTP ' + res.status + (res.status === 404 ? ' (make sure the api/ folder is uploaded in GitHub)' : '')));
         return data;
       }
 
@@ -165,7 +165,7 @@
           body: JSON.stringify(payload)
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'Action failed');
+        if (!res.ok) throw new Error(data.error || ('Server returned HTTP ' + res.status + (res.status === 404 ? ' (make sure the api/ folder is uploaded in GitHub)' : '')));
         return data;
       }
 

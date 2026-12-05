@@ -31,7 +31,7 @@ module.exports = async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      const body = req.body || {};
+      const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
       const action = body.action;
 
       if (action === 'add_reel') {

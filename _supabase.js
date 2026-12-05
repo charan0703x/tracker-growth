@@ -17,11 +17,17 @@ async function sbFetch(path, options) {
     throw err;
   }
   const opts = options || {};
-  const headers = Object.assign({
-    'apikey': cfg.key,
-    'Authorization': 'Bearer ' + cfg.key,
-    'Content-Type': 'application/json'
-  }, opts.headers || {});
+  const keyTrimmed = cfg.key.trim();
+  const baseHeaders = {
+    'apikey': keyTrimmed,
+    'Content-Type': 'application/json',
+    'User-Agent': 'BizGrowthLabs-Tracker/1.0'
+  };
+  // Only legacy JWT service_role keys (eyJ...) should be sent as Bearer tokens; new sb_secret_ keys use apikey only
+  if (!keyTrimmed.startsWith('sb_secret_') && !keyTrimmed.startsWith('sb_publishable_')) {
+    baseHeaders['Authorization'] = 'Bearer ' + keyTrimmed;
+  }
+  const headers = Object.assign(baseHeaders, opts.headers || {});
 
   const res = await fetch(cfg.url + '/rest/v1/' + path, {
     method: opts.method || 'GET',
