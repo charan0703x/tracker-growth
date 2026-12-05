@@ -1,0 +1,9 @@
+{
+  "name": "bizgrowth-ig-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BizGrowth Labs - Instagram Growth Tracker (Vercel Serverless + Supabase + Instagram Graph API)",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

@@ -2,5 +2,11 @@
   "rewrites": [
     { "source": "/client/:slug", "destination": "/index.html" },
     { "source": "/admin", "destination": "/index.html" }
+  ],
+  "crons": [
+    {
+      "path": "/api/sync-reels",
+      "schedule": "0 6 * * *"
+    }
   ]
 }
